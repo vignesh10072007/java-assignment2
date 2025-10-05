@@ -1,0 +1,553 @@
+package ASSIGNMENT2;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+public class RestaurantApp {
+    private static final Map<Integer, Table> tables = new HashMap<>();
+    private static final Map<Integer, MenuItem> menuItems = new HashMap<>();
+    private static final Map<Integer, Order> orders = new HashMap<>();
+    private static final Map<Integer, KitchenTicket> tickets = new HashMap<>();
+    private static final Map<Integer, Bill> bills = new HashMap<>();
+    private static final Map<Integer, Payment> payments = new HashMap<>();
+    private static final Scanner scanner = new Scanner(System.in);
+    private static double TAX_PERCENT = 5.0; // 5%
+    private static double SERVICE_PERCENT = 10.0; // 10%
+    public static void main(String[] args) {
+        seedDemoData();
+        boolean running = true;
+        printMenu();
+        while (running) {
+            int choice = readInt("Choose option: ");
+            switch (choice) {
+                case 1 -> addTable();
+                case 2 -> addMenuItem();
+                case 3 -> seatCustomer();
+                case 4 -> createOrder();
+                case 5 -> sendToKitchen();
+                case 6 -> generateBill();
+                case 7 -> recordPayment();
+                case 8 -> displayTablesAndMenu();
+                case 9 -> updateKitchenTicketStatus();
+                case 0 -> { running = false; System.out.println("Exiting..."); }
+                default -> System.out.println("Invalid choice.");
+            }
+            System.out.println();
+        }
+        scanner.close();
+    }
+    private static void printMenu() {
+        System.out.println("===== Restaurant System =====");
+        System.out.println("1. Add Table");
+        System.out.println("2. Add Menu Item");
+        System.out.println("3. Seat Customer");
+        System.out.println("4. Create Order");
+        System.out.println("5. Send to Kitchen (create ticket)");
+        System.out.println("6. Generate Bill");
+        System.out.println("7. Record Payment");
+        System.out.println("8. Display Tables & Menu");
+        System.out.println("9. Update Kitchen Ticket Status / Show Tickets");
+        System.out.println("0. Exit");
+    }
+    private static void addTable() {
+        int cap = readInt("Enter table capacity: ");
+        if (cap < 1) { System.out.println("Invalid capacity."); return; }
+        Table t = new Table(cap);
+        tables.put(t.getId(), t);
+        System.out.println("Added Table: " + t);
+    }
+    private static void addMenuItem() {
+        System.out.print("Name: ");
+        String name = scanner.nextLine().trim();
+        if (name.isEmpty()) { System.out.println("Name required."); return; }
+        double price = readDouble("Price: ");
+        if (price <= 0) { System.out.println("Price must be >0."); return; }
+        MenuItem mi = new MenuItem(name, price);
+        menuItems.put(mi.getId(), mi);
+        System.out.println("Added MenuItem: " + mi);
+    }
+    private static void seatCustomer() {
+        if (tables.isEmpty()) { System.out.println("No tables available. Add tables first."); return; }
+        displayTablesBrief();
+        int tid = readInt("Table ID to seat at: ");
+        Table t = tables.get(tid);
+        if (t == null) { System.out.println("Invalid table id."); return; }
+        if (t.getStatus() == TableStatus.OCCUPIED) { System.out.println("Table is occupied."); return; }
+        System.out.print("Customer name: ");
+        String name = scanner.nextLine().trim();
+        if (name.isEmpty()) { System.out.println("Name required."); return; }
+        System.out.print("Contact (optional): ");
+        String contact = scanner.nextLine().trim();
+        Customer c = new Customer(name, contact);
+        t.seat(c);
+        System.out.println("Seated: " + c + " at Table " + t.getId());
+    }
+    private static void createOrder() {
+        if (menuItems.isEmpty()) { System.out.println("Menu empty. Add items first."); return; }
+        System.out.println("Order type: 1. Dine-In  2. Takeaway");
+        int ot = readInt("Choose: ");
+        OrderType type;
+        int tableId = -1;
+        if (ot == 1) {
+            type = OrderType.DINE_IN;
+            displayTablesBrief();
+            tableId = readInt("Table ID for order: ");
+            Table t = tables.get(tableId);
+            if (t == null) { System.out.println("Invalid table."); return; }
+            if (t.getStatus() != TableStatus.OCCUPIED) { System.out.println("Table not seated."); return; }
+        } else if (ot == 2) {
+            type = OrderType.TAKEAWAY;
+            tableId = 0; // takeaway uses 0
+        } else { System.out.println("Invalid option."); return; }
+        Order order = new Order(tableId, type);
+        boolean adding = true;
+        while (adding) {
+            displayMenuBrief();
+            int mid = readInt("MenuItem ID to add: ");
+            if (mid == 0) break;
+            MenuItem mi = menuItems.get(mid);
+            if (mi == null || !mi.isAvailable()) { System.out.println("Invalid or unavailable item."); continue; }
+            int qty = readInt("Quantity: ");
+            if (qty <= 0) { System.out.println("Invalid qty."); continue; }
+            order.addItem(mi, qty);
+            System.out.println("Added " + qty + " x " + mi.getName());
+        }
+        if (order.getItems().isEmpty()) { System.out.println("Order has no items. Cancelled."); return; }
+        orders.put(order.getId(), order);
+        System.out.println("Created Order: " + order);
+    }
+    private static void sendToKitchen() {
+        if (orders.isEmpty()) { System.out.println("No orders available."); return; }
+        System.out.println("Orders:");
+        orders.values().stream().forEach(o -> System.out.println(o.brief()));
+        int oid = readInt("Order ID to send to kitchen: ");
+        Order o = orders.get(oid);
+        if (o == null) { System.out.println("Invalid order id."); return; }
+        if (o.isSentToKitchen()) { System.out.println("Order already sent to kitchen."); return; }
+        KitchenTicket ticket = new KitchenTicket(o);
+        tickets.put(ticket.getId(), ticket);
+        o.setSentToKitchen(true);
+        System.out.println("Kitchen ticket created: " + ticket);
+    }
+    private static void generateBill() {
+        if (orders.isEmpty()) { System.out.println("No orders available."); return; }
+        System.out.println("Orders:");
+        orders.values().forEach(o -> System.out.println(o.brief()));
+        int oid = readInt("Order ID to generate bill for: ");
+        Order o = orders.get(oid);
+        if (o == null) { System.out.println("Invalid order id."); return; }
+        if (bills.values().stream().anyMatch(b -> b.getOrderId() == o.getId())) {
+            System.out.println("Bill already exists for this order.");
+            return;
+        }
+        Bill bill = new Bill(o, TAX_PERCENT, SERVICE_PERCENT, 0.0);
+        bills.put(bill.getId(), bill);
+        bill.printBill();
+    }
+    private static void recordPayment() {
+        if (bills.isEmpty()) { System.out.println("No bills present."); return; }
+        System.out.println("Unpaid bills:");
+        bills.values().stream().filter(b -> !b.isPaid()).forEach(Bill::printShort);
+        int bid = readInt("Bill ID to pay: ");
+        Bill b = bills.get(bid);
+        if (b == null) { System.out.println("Invalid bill id."); return; }
+        if (b.isPaid()) { System.out.println("Bill already paid."); return; }
+        b.printBill();
+        System.out.println("Payment methods: 1. Cash  2. Card");
+        int pm = readInt("Choose: ");
+        Payment payment;
+        if (pm == 1) {
+            payment = new CashPayment(b.getId(), b.getTotal());
+        } else if (pm == 2) {
+            System.out.print("Enter last 4 digits of card: ");
+            String card = scanner.nextLine().trim();
+            if (card.length() < 4) { System.out.println("Invalid card digits."); return; }
+            payment = new CardPayment(b.getId(), b.getTotal(), card);
+        } else {
+            System.out.println("Invalid payment type."); return;
+        }
+        payment.process();
+        payments.put(payment.getId(), payment);
+        if (payment.getStatus() == PaymentStatus.COMPLETED) {
+            b.setPaid(true);
+            System.out.println("Payment successful. Bill closed.");
+            // free table if dine-in
+            Order ord = orders.get(b.getOrderId());
+            if (ord != null && ord.getType() == OrderType.DINE_IN) {
+                Table t = tables.get(ord.getTableId());
+                if (t != null) {
+                    t.clear();
+                    System.out.println("Table " + t.getId() + " is now AVAILABLE.");
+                }
+            }
+        } else {
+            System.out.println("Payment failed or pending.");
+        }
+    }
+    private static void displayTablesAndMenu() {
+        System.out.println("---- Tables ----");
+        if (tables.isEmpty()) System.out.println("No tables.");
+        else tables.values().forEach(System.out::println);
+        System.out.println("---- Menu ----");
+        if (menuItems.isEmpty()) System.out.println("Menu empty.");
+        else menuItems.values().forEach(System.out::println);
+        System.out.println("---- Orders ----");
+        if (orders.isEmpty()) System.out.println("No orders.");
+        else orders.values().forEach(o -> System.out.println(o.brief()));
+        System.out.println("---- Kitchen Tickets ----");
+        if (tickets.isEmpty()) System.out.println("No tickets.");
+        else tickets.values().forEach(System.out::println);
+        System.out.println("---- Bills ----");
+        if (bills.isEmpty()) System.out.println("No bills.");
+        else bills.values().forEach(Bill::printShort);
+    }
+    private static void updateKitchenTicketStatus() {
+        if (tickets.isEmpty()) { System.out.println("No tickets."); return; }
+        System.out.println("Kitchen Tickets:");
+        tickets.values().forEach(System.out::println);
+        int tid = readInt("Ticket ID to update (0 to cancel): ");
+        if (tid == 0) return;
+        KitchenTicket t = tickets.get(tid);
+        if (t == null) { System.out.println("Invalid ticket id."); return; }
+        System.out.println("Current status: " + t.getStatus());
+        System.out.println("1. PENDING 2. PREPARING 3. READY 4. SERVED");
+        int s = readInt("Choose new status: ");
+        TicketStatus ns;
+        switch (s) {
+            case 1 -> ns = TicketStatus.PENDING;
+            case 2 -> ns = TicketStatus.PREPARING;
+            case 3 -> ns = TicketStatus.READY;
+            case 4 -> ns = TicketStatus.SERVED;
+            default -> { System.out.println("Invalid status."); return; }
+        }
+        t.updateStatus(ns);
+        System.out.println("Ticket updated: " + t);
+    }
+    private static void seedDemoData() {
+        // Add some demo items and tables
+        MenuItem m1 = new MenuItem("Margherita Pizza", 8.50);
+        MenuItem m2 = new MenuItem("Pasta Alfredo", 7.25);
+        MenuItem m3 = new MenuItem("Coke 330ml", 1.50);
+        menuItems.put(m1.getId(), m1);
+        menuItems.put(m2.getId(), m2);
+        menuItems.put(m3.getId(), m3);
+
+        Table t1 = new Table(4);
+        Table t2 = new Table(2);
+        tables.put(t1.getId(), t1);
+        tables.put(t2.getId(), t2);
+    }
+    private static void displayTablesBrief() {
+        System.out.println("Tables:");
+        tables.values().forEach(t -> System.out.println(t.brief()));
+    }
+    private static void displayMenuBrief() {
+        System.out.println("Menu:");
+        menuItems.values().forEach(mi -> System.out.printf("%d: %s - %.2f%n", mi.getId(), mi.getName(), mi.getPrice()));
+    }
+    private static int readInt(String prompt) {
+        while (true) {
+            System.out.print(prompt);
+            String s = scanner.nextLine().trim();
+            try {
+                return Integer.parseInt(s);
+            } catch (NumberFormatException e) {
+                System.out.println("Enter a valid integer.");
+            }
+        }
+    }
+    private static double readDouble(String prompt) {
+        while (true) {
+            System.out.print(prompt);
+            String s = scanner.nextLine().trim();
+            try {
+                return Double.parseDouble(s);
+            } catch (NumberFormatException e) {
+                System.out.println("Enter a valid number.");
+            }
+        }
+    }
+}
+enum TableStatus { AVAILABLE, OCCUPIED }
+enum OrderType { DINE_IN, TAKEAWAY }
+enum TicketStatus { PENDING, PREPARING, READY, SERVED }
+enum PaymentStatus { PENDING, COMPLETED }
+class Table {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(100);
+    private final int id;
+    private int capacity;
+    private TableStatus status;
+    private Customer seatedCustomer;
+    public Table(int capacity) {
+        this.id = ID_GEN.getAndIncrement();
+        this.capacity = Math.max(1, capacity);
+        this.status = TableStatus.AVAILABLE;
+    }
+    public int getId() { return id; }
+    public int getCapacity() { return capacity; }
+    public TableStatus getStatus() { return status; }
+    public Customer getSeatedCustomer() { return seatedCustomer; }
+    public void seat(Customer c) {
+        if (status == TableStatus.OCCUPIED) throw new IllegalStateException("Table occupied.");
+        this.seatedCustomer = c;
+        this.status = TableStatus.OCCUPIED;
+    }
+    public void clear() {
+        this.seatedCustomer = null;
+        this.status = TableStatus.AVAILABLE;
+    }
+    public String brief() {
+        return String.format("Table %d (cap %d) - %s", id, capacity, status);
+    }
+    @Override
+    public String toString() {
+        return String.format("Table %d [capacity=%d, status=%s, customer=%s]",
+                id, capacity, status, seatedCustomer == null ? "-" : seatedCustomer.getName());
+    }
+}
+class Customer {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(500);
+    private final int id;
+    private final String name;
+    private final String contact;
+    public Customer(String name, String contact) {
+        this.id = ID_GEN.getAndIncrement();
+        this.name = Objects.requireNonNull(name);
+        this.contact = contact == null ? "" : contact;
+    }
+    public int getId() { return id; }
+    public String getName() { return name; }
+    public String getContact() { return contact; }
+    @Override
+    public String toString() {
+        return String.format("Customer[%d: %s]", id, name);
+    }
+}
+class MenuItem {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(1);
+    private final int id;
+    private final String name;
+    private final double price;
+    private boolean available = true;
+    public MenuItem(String name, double price) {
+        this.id = ID_GEN.getAndIncrement();
+        this.name = Objects.requireNonNull(name);
+        this.price = price;
+    }
+    public int getId() { return id; }
+    public String getName() { return name; }
+    public double getPrice() { return price; }
+    public boolean isAvailable() { return available; }
+    public void setAvailable(boolean available) { this.available = available; }
+    @Override
+    public String toString() {
+        return String.format("MenuItem %d - %s : %.2f %s", id, name, price, (available ? "" : "(NA)"));
+    }
+}
+class Order {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(1000);
+    private final int id;
+    private final int tableId; // 0 if takeaway
+    private final OrderType type;
+    private final List<OrderItem> items = new ArrayList<>();
+    private boolean sentToKitchen = false;
+    public Order(int tableId, OrderType type) {
+        this.id = ID_GEN.getAndIncrement();
+        this.tableId = tableId;
+        this.type = type;
+    }
+    public int getId() { return id; }
+    public int getTableId() { return tableId; }
+    public OrderType getType() { return type; }
+    public List<OrderItem> getItems() { return Collections.unmodifiableList(items); }
+    public boolean isSentToKitchen() { return sentToKitchen; }
+    public void setSentToKitchen(boolean sent) { this.sentToKitchen = sent; }
+    public void addItem(MenuItem menuItem, int qty) {
+        for (OrderItem oi : items) {
+            if (oi.getMenuItem().getId() == menuItem.getId()) {
+                oi.setQty(oi.getQty() + qty);
+                return;
+            }
+        }
+        items.add(new OrderItem(menuItem, qty));
+    }
+    public double getTotal() {
+        double t = 0.0;
+        for (OrderItem oi : items) t += oi.getSubtotal();
+        return t;
+    }
+    public String brief() {
+        return String.format("Order %d [%s] Table:%d items:%d total:%.2f sentToKitchen:%s",
+                id, type, tableId, items.size(), getTotal(), sentToKitchen);
+    }
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Order ").append(id).append(" (").append(type).append(") Table:").append(tableId).append("\n");
+        for (OrderItem oi : items) sb.append("  ").append(oi).append("\n");
+        sb.append(String.format("  Total: %.2f", getTotal()));
+        return sb.toString();
+    }
+}
+class OrderItem {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(1_000_000);
+    private final int id;
+    private final MenuItem menuItem;
+    private int qty;
+    public OrderItem(MenuItem menuItem, int qty) {
+        this.id = ID_GEN.getAndIncrement();
+        this.menuItem = menuItem;
+        this.qty = qty;
+    }
+    public int getId() { return id; }
+    public MenuItem getMenuItem() { return menuItem; }
+    public int getQty() { return qty; }
+    public void setQty(int qty) { this.qty = Math.max(0, qty); }
+    public double getSubtotal() { return menuItem.getPrice() * qty; }
+
+    @Override
+    public String toString() {
+        return String.format("%d x %s (%.2f each) = %.2f", qty, menuItem.getName(), menuItem.getPrice(), getSubtotal());
+    }
+}
+class KitchenTicket {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(2000);
+    private final int id;
+    private final int orderId;
+    private final List<OrderItem> items;
+    private TicketStatus status;
+    public KitchenTicket(Order order) {
+        this.id = ID_GEN.getAndIncrement();
+        this.orderId = order.getId();
+        this.items = new ArrayList<>(order.getItems()); // aggregate snapshot
+        this.status = TicketStatus.PENDING;
+    }
+    public int getId() { return id; }
+    public int getOrderId() { return orderId; }
+    public List<OrderItem> getItems() { return Collections.unmodifiableList(items); }
+    public TicketStatus getStatus() { return status; }
+
+    public void updateStatus(TicketStatus newStatus) {
+        this.status = newStatus;
+    }
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Ticket ").append(id).append(" [Order ").append(orderId).append("] Status: ").append(status).append("\n");
+        for (OrderItem oi : items) sb.append("  ").append(oi).append("\n");
+        return sb.toString();
+    }
+}
+class Bill {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(3000);
+    private final int id;
+    private final int orderId;
+    private final List<OrderItem> items;
+    private final double taxPercent;
+    private final double servicePercent;
+    private double discount; // flat amount
+    private boolean paid = false;
+    public Bill(Order order, double taxPercent, double servicePercent, double discount) {
+        this.id = ID_GEN.getAndIncrement();
+        this.orderId = order.getId();
+        this.items = new ArrayList<>(order.getItems());
+        this.taxPercent = taxPercent;
+        this.servicePercent = servicePercent;
+        this.discount = Math.max(0, discount);
+    }
+    public int getId() { return id; }
+    public int getOrderId() { return orderId; }
+    public List<OrderItem> getItems() { return Collections.unmodifiableList(items); }
+    public double getTaxPercent() { return taxPercent; }
+    public double getServicePercent() { return servicePercent; }
+    public double getDiscount() { return discount; }
+    public boolean isPaid() { return paid; }
+    public void setPaid(boolean paid) { this.paid = paid; }
+    public double getSubTotal() {
+        double s = 0.0;
+        for (OrderItem oi : items) s += oi.getSubtotal();
+        return s;
+    }
+    public double getServiceCharge() {
+        return getSubTotal() * (servicePercent / 100.0);
+    }
+    public double getTaxAmount() {
+        // Tax on (subtotal + service) - typical approach; adjust as required
+        return (getSubTotal() + getServiceCharge()) * (taxPercent / 100.0);
+    }
+    public double getTotal() {
+        double total = getSubTotal() + getServiceCharge() + getTaxAmount() - discount;
+        return Math.max(0.0, total);
+    }
+    public void printBill() {
+        System.out.println("=== Bill ID: " + id + " ===");
+        for (OrderItem oi : items) System.out.println("  " + oi);
+        System.out.printf("Subtotal: %.2f%n", getSubTotal());
+        System.out.printf("Service (%.2f%%): %.2f%n", servicePercent, getServiceCharge());
+        System.out.printf("Tax (%.2f%%): %.2f%n", taxPercent, getTaxAmount());
+        System.out.printf("Discount: %.2f%n", discount);
+        System.out.printf("Total: %.2f%n", getTotal());
+        System.out.println("Paid: " + paid);
+    }
+
+    public void printShort() {
+        System.out.printf("Bill %d - Order %d - Total: %.2f - Paid: %s%n", id, orderId, getTotal(), paid);
+    }
+}
+abstract class Payment {
+    private static final AtomicInteger ID_GEN = new AtomicInteger(4000);
+    private final int id;
+    private final int billId;
+    private final double amount;
+    private PaymentStatus status = PaymentStatus.PENDING;
+
+    public Payment(int billId, double amount) {
+        this.id = ID_GEN.getAndIncrement();
+        this.billId = billId;
+        this.amount = amount;
+    }
+    public int getId() { return id; }
+    public int getBillId() { return billId; }
+    public double getAmount() { return amount; }
+    public PaymentStatus getStatus() { return status; }
+    protected void setStatus(PaymentStatus s) { this.status = s; }
+
+    // Polymorphic process method
+    public abstract void process();
+
+    @Override
+    public String toString() {
+        return String.format("Payment %d [Bill %d] Amount: %.2f Status: %s", id, billId, amount, status);
+    }
+}
+class CashPayment extends Payment {
+    public CashPayment(int billId, double amount) {
+        super(billId, amount);
+    }
+    @Override
+    public void process() {
+        // Simulate cash payment always successful
+        System.out.printf("Processing cash payment of %.2f for bill %d...%n", getAmount(), getBillId());
+        setStatus(PaymentStatus.COMPLETED);
+        System.out.println("Cash payment completed.");
+    }
+}
+class CardPayment extends Payment {
+    private final String last4;
+
+    public CardPayment(int billId, double amount, String last4) {
+        super(billId, amount);
+        this.last4 = last4;
+    }
+    @Override
+    public void process() {
+        // Simulate simple validation and success
+        System.out.printf("Processing card payment (****%s) of %.2f for bill %d...%n", last4, getAmount(), getBillId());
+        // small simulation: if last4 numeric, approve
+        if (last4.matches("\\d{4}")) {
+            setStatus(PaymentStatus.COMPLETED);
+            System.out.println("Card payment authorized.");
+        } else {
+            setStatus(PaymentStatus.PENDING);
+            System.out.println("Card payment failed/invalid card digits.");
+        }
+    }
+}
